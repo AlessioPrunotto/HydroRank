@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -17,6 +17,9 @@ from hydrarank.entropy import (
     water_orientations,
 )
 from hydrarank.exceptions import HydraRankError
+
+if TYPE_CHECKING:
+    from hydrarank.energy import EnergyResult
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class SiteAnalysis:
     hb_solute: np.ndarray
     enclosure: np.ndarray
     temperature: float
+    energy: EnergyResult | None = None
 
     @property
     def n_sites(self) -> int:
@@ -63,7 +67,7 @@ class SiteAnalysis:
 
     def rows(self) -> list[dict[str, Any]]:
         dt = self.observations.dt_ps
-        return [
+        rows = [
             {
                 "site": index + 1,
                 "x": float(self.sites.centers[index, 0]),
@@ -84,6 +88,11 @@ class SiteAnalysis:
             }
             for index in range(self.n_sites)
         ]
+        if self.energy is not None:
+            energies = self.energy.site_rows(self.sites.labels, self.n_sites, self.minus_t_delta_s)
+            for row, energy in zip(rows, energies, strict=True):
+                row.update(energy)
+        return rows
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +101,7 @@ class SiteAnalysis:
             "n_frames": self.sites.n_frames,
             "dt_ps": self.observations.dt_ps,
             "sites": self.rows(),
+            **({"energy": self.energy.to_dict()} if self.energy is not None else {}),
         }
 
 
@@ -219,4 +229,12 @@ def format_analysis(analysis: SiteAnalysis) -> str:
             f"! frames are {observations.dt_ps:g} ps apart, so residence times are "
             "unresolved and only bound from below"
         )
+    if analysis.energy is not None:
+        footer.extend(["", "Explicit pair energies (kcal/mol): site E, delta E, delta E - TdeltaS"])
+        footer.extend(
+            f"  {r['site']}: {r['e_allocated']:.3f}, {r['delta_e']:.3f}, "
+            f"{r['excess_free_energy']:.3f}"
+            for r in analysis.rows()
+        )
+        footer.extend(analysis.energy.bulk["warnings"])
     return "\n".join([*header, *rows, *footer])

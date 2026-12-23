@@ -132,3 +132,41 @@ def test_force_rebuilds_compatible_cache(monkeypatch, tmp_path):
 
     assert calls == [True, True]
     assert rebuilt.cache_reused is False
+
+
+def test_energy_bundle_and_blocked_ranking_preserve_raw_report(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    import pytest
+
+    import hydrarank.energy as energy
+    from hydrarank.exceptions import HydraRankError
+
+    cfg = PreprocessConfig(
+        topology=tmp_path / "x",
+        output_dir=tmp_path / "results",
+        density_factor=0.1,
+        energies=True,
+        forcefield_topology=tmp_path / "topol.top",
+    )
+    monkeypatch.setattr(workflow, "load_universe", lambda c: object())
+    monkeypatch.setattr(workflow, "describe_system", lambda u, c: (_system_report(), None))
+    monkeypatch.setattr(workflow, "run_preprocess", lambda *a, **kw: _observations())
+    bulk = {"mean": -5.0, "valid": True, "warnings": []}
+    monkeypatch.setattr(
+        energy,
+        "calculate_energies",
+        lambda *a, **kw: energy.EnergyResult(np.tile([-2.0, -1.0, -8.0, 0.0], (20, 1)), bulk, {}),
+    )
+    result = workflow.run_analysis(replace(cfg, ranking_mode="energy"))
+    assert result.ranking.mode == "energy"
+    payload = json.loads((cfg.output_dir / "results.json").read_text())
+    assert "delta_e" in payload["ranking"]["sites"][0]
+    assert "energy" in payload["ranking"]
+    assert "e_allocated" in (cfg.output_dir / "ranking.csv").read_text()
+    bulk.update(valid=False, warnings=["reference failed"])
+    with pytest.raises(HydraRankError, match="valid bulk"):
+        workflow.run_analysis(replace(cfg, ranking_mode="energy"))
+    raw = json.loads((cfg.output_dir / "energy_analysis.json").read_text())
+    assert raw["energy"]["bulk_reference"]["valid"] is False
+    assert raw["sites"][0]["delta_e"] is None

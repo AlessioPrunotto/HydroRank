@@ -183,3 +183,38 @@ def test_progress_reporter_is_throttled_and_can_be_disabled(capsys):
     output = capsys.readouterr().err
     assert "1/20" in output
     assert "20/20 frames (100%)" in output
+
+
+def test_energy_cli_options_override_yaml(tmp_path):
+    from hydrarank.config import PreprocessConfig
+
+    path = tmp_path / "config.yaml"
+    PreprocessConfig(topology=tmp_path / "x").to_yaml(path)
+    args = cli.build_parser().parse_args(
+        [
+            "analyse",
+            "-c",
+            str(path),
+            "--energies",
+            "--forcefield-topology",
+            "topol.top",
+            "--ranking-mode",
+            "energy",
+            "--bulk-stride",
+            "3",
+            "--bulk-samples",
+            "2",
+        ]
+    )
+    config = cli._config_from_args(args)
+    assert config.energies and config.ranking_mode == "energy"
+    assert config.bulk_stride == 3 and config.bulk_samples == 2
+
+
+def test_energy_progress_label_and_second_pass_reset(capsys):
+    report = cli._progress_reporter(False, label="Energy analysis")
+    report(100, 100)
+    report(5, 100)
+    text = capsys.readouterr().err
+    assert "Energy analysis: 100/100" in text
+    assert "Energy analysis: 5/100" in text

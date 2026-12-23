@@ -68,3 +68,42 @@ def test_ties_are_stable_and_nan_scores_sort_last():
 def test_ranking_rejects_negative_parameters(kwargs):
     with pytest.raises(HydraRankError, match="must be >= 0"):
         rank_sites(_analysis(), **kwargs)
+
+
+def test_energy_ranking_sign_and_no_hbond_penalty():
+    analysis = _analysis()
+    analysis.energy = SimpleNamespace(bulk={"valid": True}, to_dict=lambda: {})
+    analysis.rows = lambda: [
+        {
+            "site": 1,
+            "excess_free_energy": -2.0,
+            "e_allocated": -12.0,
+            "delta_e": -6.0,
+            "minus_t_delta_s": 4.0,
+        },
+        {
+            "site": 2,
+            "excess_free_energy": 3.0,
+            "e_allocated": -7.0,
+            "delta_e": -1.5,
+            "minus_t_delta_s": 4.5,
+        },
+        {
+            "site": 3,
+            "excess_free_energy": float("nan"),
+            "e_allocated": -5.0,
+            "delta_e": 0.0,
+            "minus_t_delta_s": float("nan"),
+        },
+    ]
+    ranking = rank_sites(analysis, mode="energy", hbond_penalty=100)
+    assert ranking.score[:2] == pytest.approx([-2.0, 3.0])
+    assert ranking.order.tolist() == [1, 0, 2]
+    assert ranking.category == ["energy-priority", "energy-priority", "insufficient-data"]
+    assert "no hydrogen-bond penalty" in format_ranking(ranking)
+    analysis.energy.bulk["valid"] = False
+    with pytest.raises(HydraRankError, match="valid bulk"):
+        rank_sites(analysis, mode="energy")
+    analysis.energy = None
+    with pytest.raises(HydraRankError, match="valid bulk"):
+        rank_sites(analysis, mode="energy")

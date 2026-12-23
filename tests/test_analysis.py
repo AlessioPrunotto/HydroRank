@@ -141,3 +141,16 @@ def test_analysis_requires_matching_observations_and_sites():
     sites.n_frames += 1
     with pytest.raises(HydraRankError, match="frame count"):
         analyse_sites(observations, sites)
+
+
+def test_energy_results_aggregate_site_observations():
+    from hydrarank.energy import EnergyResult
+
+    # Aggregation weights observations, not unoccupied trajectory frames.
+    energy = EnergyResult(
+        np.array([[-4, 0, -8, 0], [-2, 0, -4, 0], [-1, 0, -2, 0]]), {"valid": True, "mean": -5}, {}
+    )
+    rows = energy.site_rows(np.array([0, 0, 1]), 2, np.array([2.0, 1.0]))
+    assert rows[0]["e_allocated"] == pytest.approx(-6)
+    assert rows[0]["excess_free_energy"] == pytest.approx(1)
+    assert rows[1]["excess_free_energy"] == pytest.approx(4)

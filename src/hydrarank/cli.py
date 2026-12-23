@@ -132,6 +132,13 @@ def _add_analysis_parameters(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--temperature", type=float, default=None)
     parser.add_argument("--max-gap", type=int, default=None)
     parser.add_argument("--max-sites", type=int, default=None)
+    parser.add_argument("--energies", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--forcefield-topology", type=Path, default=None)
+    parser.add_argument("--ranking-mode", choices=("heuristic", "energy"), default=None)
+    parser.add_argument("--bulk-distance", type=float, default=None)
+    parser.add_argument("--bulk-stride", type=int, default=None)
+    parser.add_argument("--bulk-samples", type=int, default=None)
+    parser.add_argument("--energy-batch-size", type=int, default=None)
 
 
 def _add_ranking_parameters(parser: argparse.ArgumentParser) -> None:
@@ -218,6 +225,13 @@ def _config_from_args(args: argparse.Namespace) -> PreprocessConfig:
         "temperature",
         "max_gap",
         "hbond_penalty",
+        "energies",
+        "forcefield_topology",
+        "ranking_mode",
+        "bulk_distance",
+        "bulk_stride",
+        "bulk_samples",
+        "energy_batch_size",
     ):
         if getattr(args, name, None) is not None:
             overrides[name] = getattr(args, name)
@@ -243,6 +257,7 @@ def _cmd_analyse(args: argparse.Namespace) -> int:
         allow_qc_failures=args.allow_qc_failures,
         plots=args.plots,
         progress=_progress_reporter(args.no_progress),
+        energy_progress=_progress_reporter(args.no_progress, label="Energy analysis"),
     )
     print(json_dumps(result.to_dict(), indent=2) if args.json else result.format(top=args.top))
     return 0
@@ -298,9 +313,23 @@ def _analysis_from_args(args: argparse.Namespace, config: PreprocessConfig):
         density_factor=config.density_factor,
         max_sites=args.max_sites,
     )
-    return analyse_sites(
+    analysis = analyse_sites(
         observations, sites, temperature=config.temperature, max_gap=config.max_gap
     )
+    if config.energies:
+        from hydrarank.energy import calculate_energies
+
+        config.output_dir.mkdir(parents=True, exist_ok=True)
+        analysis.energy = calculate_energies(
+            config,
+            observations,
+            config.output_dir / "energies.npz",
+            progress=_progress_reporter(args.no_progress, label="Energy analysis"),
+        )
+        (config.output_dir / "energy_analysis.json").write_text(
+            json_dumps(analysis.to_dict(), indent=2) + "\n"
+        )
+    return analysis
 
 
 def _cmd_rank(args: argparse.Namespace) -> int:
@@ -310,6 +339,7 @@ def _cmd_rank(args: argparse.Namespace) -> int:
     ranking = rank_sites(
         analysis,
         hbond_penalty=penalty,
+        mode=config.ranking_mode,
         entropy_threshold=args.entropy_threshold,
         hbond_threshold=args.hbond_threshold,
     )
@@ -338,18 +368,22 @@ def _write_site_artifacts(rows, analysis, args: argparse.Namespace) -> None:
             print(f"wrote {path}", file=sys.stderr)
 
 
-def _progress_reporter(disabled: bool):
+def _progress_reporter(disabled: bool, label: str = "Preprocessing"):
     if disabled:
         return None
     last_percent = -1
+    last_current = -1
 
     def report(current: int, total: int) -> None:
-        nonlocal last_percent
+        nonlocal last_percent, last_current
+        if current < last_current:
+            last_percent = -1
+        last_current = current
         percent = int(current * 100 / total)
         if percent >= last_percent + 5 or current == total:
             ending = "\n" if current == total else "\r"
             print(
-                f"Preprocessing: {current}/{total} frames ({percent}%)",
+                f"{label}: {current}/{total} frames ({percent}%)",
                 end=ending,
                 file=sys.stderr,
                 flush=True,

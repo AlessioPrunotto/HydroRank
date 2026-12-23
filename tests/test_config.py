@@ -90,3 +90,31 @@ def test_unknown_key_rejected(tmp_path):
 def test_invalid_values_rejected(tmp_path, kwargs):
     with pytest.raises(HydraRankError):
         PreprocessConfig(topology=tmp_path / "top.psf", **kwargs)
+
+
+def test_energy_config_paths_and_required_inputs(tmp_path):
+    config = PreprocessConfig.from_dict(
+        {
+            "topology": "system.tpr",
+            "energies": True,
+            "forcefield_topology": "topol.top",
+            "ranking_mode": "energy",
+        },
+        base_dir=tmp_path,
+    )
+    assert config.forcefield_topology == tmp_path / "topol.top"
+    assert PreprocessConfig.from_dict(config.to_dict()) == config
+    with pytest.raises(HydraRankError, match="forcefield_topology"):
+        PreprocessConfig(topology=tmp_path / "x", energies=True)
+    with pytest.raises(HydraRankError, match="energies=true"):
+        PreprocessConfig(topology=tmp_path / "x", ranking_mode="energy")
+    for field in ("bulk_stride", "bulk_samples", "energy_batch_size"):
+        with pytest.raises(HydraRankError, match="positive integer"):
+            PreprocessConfig(topology=tmp_path / "x", **{field: 0})
+    with pytest.raises(HydraRankError, match="finite"):
+        PreprocessConfig(topology=tmp_path / "x", bulk_distance=float("nan"))
+
+
+def test_energy_flag_rejects_quoted_boolean():
+    with pytest.raises(HydraRankError, match="boolean"):
+        PreprocessConfig(topology="x", energies="false", forcefield_topology="topol.top")

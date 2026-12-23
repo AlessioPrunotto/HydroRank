@@ -36,3 +36,10 @@ def test_export_rejects_empty_rows_and_unknown_coordinate_format(tmp_path):
         write_csv([], tmp_path / "empty.csv")
     with pytest.raises(HydraRankError, match="must end"):
         write_site_coordinates(ROWS, tmp_path / "sites.xyz")
+
+
+def test_csv_retains_energy_fields(tmp_path):
+    rows = [{"site": 1, "e_allocated": -6.0, "delta_e": -1.0, "excess_free_energy": 2.0}]
+    path = write_csv(rows, tmp_path / "energy.csv")
+    assert "excess_free_energy" in path.read_text()
+    assert "-6.0" in path.read_text()

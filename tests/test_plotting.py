@@ -47,3 +47,25 @@ def test_all_plots_are_written(tmp_path, monkeypatch):
         "ranked_site_map.png",
     }
     assert all(path.stat().st_size > 0 for path in paths)
+
+
+def test_energy_ranking_plot_has_energy_label(tmp_path, monkeypatch):
+    from matplotlib.figure import Figure
+
+    from hydrarank.energy import EnergyResult
+
+    analysis = _analysis()
+    analysis.energy = EnergyResult(
+        np.tile([-2.0, 0.0, -8.0, 0.0], (20, 1)), {"valid": True, "mean": -5}, {}
+    )
+    labels = []
+    original = Figure.colorbar
+
+    def colorbar(self, *args, **kwargs):
+        labels.append(kwargs.get("label"))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "colorbar", colorbar)
+    path = write_ranking_plot(rank_sites(analysis, mode="energy"), tmp_path)
+    assert path.stat().st_size > 0
+    assert labels == ["deltaE - TdeltaS (kcal/mol)"]

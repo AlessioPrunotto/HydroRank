@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -126,12 +127,35 @@ class PreprocessConfig:
     hbond_penalty: float = 1.0
     """Assumed free-energy cost of breaking one water-solute hydrogen bond, kcal/mol."""
 
+    energies: bool = False
+    forcefield_topology: Path | None = None
+    ranking_mode: str = "heuristic"
+    bulk_distance: float = 15.0
+    bulk_stride: int = 50
+    bulk_samples: int = 32
+    energy_batch_size: int = 8
+
     max_gap: int = 0
     """Frames of absence tolerated within a single residence episode."""
 
     output_dir: Path = Path("output")
 
     def __post_init__(self) -> None:
+        if not isinstance(self.energies, bool):
+            raise HydraRankError("energies must be a boolean")
+        if self.ranking_mode not in ("heuristic", "energy"):
+            raise HydraRankError("ranking_mode must be heuristic or energy")
+        if self.ranking_mode == "energy" and not self.energies:
+            raise HydraRankError("energy ranking requires energies=true")
+        if self.energies and self.forcefield_topology is None:
+            raise HydraRankError("energy analysis requires forcefield_topology")
+
+        if not math.isfinite(self.bulk_distance) or self.bulk_distance <= 0:
+            raise HydraRankError("bulk_distance must be finite and positive")
+        for name in ("bulk_stride", "bulk_samples", "energy_batch_size"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise HydraRankError(f"{name} must be a positive integer")
         has_reference_structure = self.reference_structure is not None
         has_reference_selection = self.reference_ligand_selection is not None
         if has_reference_structure != has_reference_selection:
@@ -216,6 +240,8 @@ class PreprocessConfig:
             raise HydraRankError("configuration must define 'topology'")
         data["topology"] = _resolve(data["topology"], base)
 
+        if data.get("forcefield_topology") is not None:
+            data["forcefield_topology"] = _resolve(data["forcefield_topology"], base)
         if data.get("reference_structure") is not None:
             data["reference_structure"] = _resolve(data["reference_structure"], base)
         if data.get("reference_coordinates") is not None:
@@ -237,6 +263,9 @@ class PreprocessConfig:
     def to_dict(self) -> dict[str, Any]:
         out = dataclasses.asdict(self)
         out["topology"] = str(self.topology)
+        out["forcefield_topology"] = (
+            str(self.forcefield_topology) if self.forcefield_topology else None
+        )
         out["reference_structure"] = (
             str(self.reference_structure) if self.reference_structure is not None else None
         )

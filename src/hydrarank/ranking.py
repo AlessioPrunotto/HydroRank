@@ -48,6 +48,7 @@ class SiteRanking:
     hbond_penalty: float
     entropy_threshold: float
     hbond_threshold: float
+    mode: str = "heuristic"
 
     def rows(self) -> list[dict[str, Any]]:
         source = self.analysis.rows()
@@ -68,6 +69,12 @@ class SiteRanking:
             "entropy_threshold": self.entropy_threshold,
             "hbond_threshold": self.hbond_threshold,
             "temperature": self.analysis.temperature,
+            "ranking_mode": self.mode,
+            **(
+                {"energy": self.analysis.energy.to_dict()}
+                if getattr(self.analysis, "energy", None) is not None
+                else {}
+            ),
             "sites": rows if top is None else rows[:top],
         }
 
@@ -77,6 +84,7 @@ def rank_sites(
     hbond_penalty: float = 1.0,
     entropy_threshold: float = DEFAULT_ENTROPY_THRESHOLD,
     hbond_threshold: float = DEFAULT_HBOND_THRESHOLD,
+    mode: str = "heuristic",
 ) -> SiteRanking:
     """Score and classify every hydration site as a displacement target."""
     if hbond_penalty < 0:
@@ -85,6 +93,30 @@ def rank_sites(
         raise HydraRankError(f"entropy_threshold must be >= 0, got {entropy_threshold}")
     if hbond_threshold < 0:
         raise HydraRankError(f"hbond_threshold must be >= 0, got {hbond_threshold}")
+    if mode not in ("heuristic", "energy"):
+        raise HydraRankError("ranking mode must be heuristic or energy")
+    if mode == "energy":
+        energy = getattr(analysis, "energy", None)
+        if energy is None or not energy.bulk["valid"]:
+            raise HydraRankError(
+                "energy ranking requires a valid bulk reference; "
+                "raw energies are retained in energies.npz/energy_analysis.json"
+            )
+        score = np.array([row["excess_free_energy"] for row in analysis.rows()])
+        category = [
+            "energy-priority" if np.isfinite(value) else "insufficient-data" for value in score
+        ]
+        order = np.argsort(np.where(np.isfinite(score), -score, np.inf), kind="stable")
+        return SiteRanking(
+            analysis,
+            score,
+            category,
+            order,
+            hbond_penalty,
+            entropy_threshold,
+            hbond_threshold,
+            mode,
+        )
     entropy_gain = analysis.minus_t_delta_s
     score = entropy_gain - hbond_penalty * analysis.hb_solute
 
@@ -112,6 +144,26 @@ def rank_sites(
 def format_ranking(ranking: SiteRanking, top: int | None = None) -> str:
     """Render the ranked table of displacement targets."""
     rows = ranking.rows()
+    if ranking.mode == "energy":
+        shown = rows if top is None else rows[:top]
+        lines = [
+            "Energy displacement ranking (kcal/mol; larger excess free energy first)",
+            "rank site   E_site   deltaE   -TdeltaS    score  category",
+        ]
+        lines.extend(
+            f"{r['rank']:4d} {r['site']:4d} {r['e_allocated']:8.3f} "
+            f"{r['delta_e']:8.3f} {r['minus_t_delta_s']:9.3f} "
+            f"{r['score']:8.3f}  {r['category']}"
+            for r in shown
+        )
+        lines.extend(
+            [
+                "",
+                "score = deltaE - TdeltaS; no hydrogen-bond penalty is applied.",
+                "Explicit pair-energy proxy, not a ligand displacement free energy.",
+            ]
+        )
+        return "\n".join(lines)
     shown = rows if top is None else rows[:top]
 
     header = [
@@ -138,4 +190,12 @@ def format_ranking(ranking: SiteRanking, top: int | None = None) -> str:
         f"{counts[DISPLACEABLE]} sites are ordered and weakly bound ({DISPLACEABLE}); "
         f"{counts[REPLACE_HBONDS]} are ordered but hydrogen bonded ({REPLACE_HBONDS}).",
     ]
+    if getattr(ranking.analysis, "energy", None) is not None:
+        footer.extend(["", "Explicit pair energies (kcal/mol): site E, delta E, delta E - TdeltaS"])
+        footer.extend(
+            f"  {r['site']}: {r['e_allocated']:.3f}, {r['delta_e']:.3f}, "
+            f"{r['excess_free_energy']:.3f}"
+            for r in shown
+        )
+        footer.extend(ranking.analysis.energy.bulk["warnings"])
     return "\n".join([*header, *body, *footer])

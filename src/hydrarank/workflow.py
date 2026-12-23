@@ -86,6 +86,7 @@ def run_analysis(
     allow_qc_failures: bool = False,
     plots: bool = False,
     progress=None,
+    energy_progress=None,
 ) -> AnalyseResult:
     """Run inspection, preprocessing, QC, site analysis, ranking, and export."""
     if output_dir is not None:
@@ -130,14 +131,31 @@ def run_analysis(
         temperature=config.temperature,
         max_gap=config.max_gap,
     )
+    if config.energies:
+        from hydrarank.energy import calculate_energies
+
+        analysis.energy = calculate_energies(
+            config,
+            observations,
+            destination / "energies.npz",
+            force=force,
+            progress=energy_progress if energy_progress is not None else progress,
+        )
+        # Preserve reviewable raw outputs even when energy ranking is blocked.
+        (destination / "energy_analysis.json").write_text(
+            json_dumps(analysis.to_dict(), indent=2) + "\n"
+        )
     ranking = rank_sites(
         analysis,
         hbond_penalty=config.hbond_penalty if hbond_penalty is None else hbond_penalty,
+        mode=config.ranking_mode,
         entropy_threshold=entropy_threshold,
         hbond_threshold=hbond_threshold,
     )
 
     warnings = list(system.warnings)
+    if analysis.energy is not None:
+        warnings.extend(analysis.energy.bulk["warnings"])
     if qc.fit_rmsd.max() > 2.5:
         warnings.append("binding-site fit RMSD exceeds 2.5 A; site disorder may be inflated")
     if not ranking.rows():
@@ -166,6 +184,9 @@ def _preprocess(universe, config, cache_key, progress):
 def _write_artifacts(result: AnalyseResult, cache_path: Path, *, plots: bool) -> None:
     destination = result.output_dir
     result.artifacts["observations"] = cache_path
+    if result.analysis.energy is not None:
+        result.artifacts["energies"] = destination / "energies.npz"
+        result.artifacts["energy_analysis"] = destination / "energy_analysis.json"
 
     config_path = destination / "config.yaml"
     result.config.to_yaml(config_path)

@@ -40,7 +40,12 @@ def write_ranking_plot(ranking: SiteRanking, output_dir: str | Path) -> Path:
         points = axis.scatter(xyz[:, 0], xyz[:, 1], xyz[:, 2], c=scores, cmap="viridis", s=55)
         for row, point in zip(rows, xyz, strict=True):
             axis.text(*point, str(row["site"]), fontsize=8)
-        figure.colorbar(points, ax=axis, label="displacement score (kcal/mol)", shrink=0.7)
+        label = (
+            "deltaE - TdeltaS (kcal/mol)"
+            if ranking.mode == "energy"
+            else "displacement score (kcal/mol)"
+        )
+        figure.colorbar(points, ax=axis, label=label, shrink=0.7)
     axis.set(xlabel="x (Å)", ylabel="y (Å)", zlabel="z (Å)", title="Ranked hydration sites")
     figure.tight_layout()
     figure.savefig(path, dpi=180)
