@@ -10,8 +10,10 @@ from typing import Any
 import numpy as np
 from MDAnalysis import Universe
 
+from hydrarank.alignment import select_coordinate_pocket
 from hydrarank.config import PreprocessConfig
 from hydrarank.exceptions import TrajectoryError
+from hydrarank.pbc import validate_cutoff
 from hydrarank.selections import (
     WaterTopology,
     analyse_water_topology,
@@ -91,6 +93,10 @@ class SystemReport:
     n_ligand_heavy_atoms: int
     ligand_is_reference: bool = False
     warnings: list[str] = field(default_factory=list)
+    pocket_center: tuple[float, float, float] | None = None
+    pocket_radius: float | None = None
+    pocket_reference_frame: int | None = None
+    pocket_fit_atoms: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -110,6 +116,16 @@ class SystemReport:
             "n_ligand_heavy_atoms": self.n_ligand_heavy_atoms,
             "ligand_is_reference": self.ligand_is_reference,
             "warnings": self.warnings,
+            **(
+                {
+                    "pocket_center": list(self.pocket_center),
+                    "pocket_radius": self.pocket_radius,
+                    "pocket_reference_frame": self.pocket_reference_frame,
+                    "pocket_fit_atoms": self.pocket_fit_atoms,
+                }
+                if self.pocket_center is not None
+                else {}
+            ),
         }
 
     def __str__(self) -> str:
@@ -123,11 +139,22 @@ class SystemReport:
             "Water",
             f"  molecules          : {self.n_waters} (resname {self.water_resname})",
             f"  model              : {self.water_model}",
-            "Reference ligand" if self.ligand_is_reference else "Ligand",
-            f"  selection          : {self.ligand_label}",
-            f"  atoms              : {self.n_ligand_atoms} ({self.n_ligand_heavy_atoms} heavy)",
-            "Residue composition",
         ]
+        if self.pocket_center is not None:
+            center = ", ".join(f"{v:g}" for v in self.pocket_center)
+            lines += [
+                "Coordinate-defined apo pocket",
+                f"  center (A)         : {center} (raw frame {self.pocket_reference_frame})",
+                f"  sphere radius (A)  : {self.pocket_radius:g}",
+                f"  fit atoms          : {self.pocket_fit_atoms}",
+            ]
+        else:
+            lines += [
+                "Reference ligand" if self.ligand_is_reference else "Ligand",
+                f"  selection          : {self.ligand_label}",
+                f"  atoms              : {self.n_ligand_atoms} ({self.n_ligand_heavy_atoms} heavy)",
+            ]
+        lines.append("Residue composition")
         lines += [f"  {name:<8} {count}" for name, count in self.residue_counts.items()]
         if self.warnings:
             lines.append("Warnings")
@@ -155,17 +182,30 @@ def describe_system(
         if reference_universe is not None
         else config.ligand_selection
     )
-    ligand = select_ligand(
-        ligand_universe,
-        ligand_selection,
-        water_resnames=config.water_resnames,
-        ion_resnames=config.ion_resnames,
-        min_heavy_atoms=config.min_ligand_heavy_atoms,
-    )
-
     n_frames = universe.trajectory.n_frames
     frames = frame_slice(config, n_frames)
     n_selected = len(range(*frames.indices(n_frames)))
+    ligand = None
+    fit_atoms = None
+    if config.pocket_center is not None:
+        original = universe.trajectory.frame
+        try:
+            universe.trajectory[frames.start]
+            validate_cutoff(universe, config.pocket_cutoff, name="pocket_cutoff")
+            _, fit_group = select_coordinate_pocket(
+                universe, config.pocket_center, config.pocket_cutoff
+            )
+            fit_atoms = fit_group.n_atoms
+        finally:
+            universe.trajectory[original]
+    else:
+        ligand = select_ligand(
+            ligand_universe,
+            ligand_selection,
+            water_resnames=config.water_resnames,
+            ion_resnames=config.ion_resnames,
+            min_heavy_atoms=config.min_ligand_heavy_atoms,
+        )
 
     dimensions = universe.dimensions
     has_box = dimensions is not None and bool(np.all(dimensions[:3] > 0))
@@ -177,8 +217,10 @@ def describe_system(
     if not has_box:
         messages.insert(0, "no periodic box information; PBC-aware preprocessing is impossible")
 
-    ligand_resnames = sorted(set(ligand.residues.resnames))
-    label = ligand_selection or f"auto: resname {' '.join(ligand_resnames)}"
+    label = "coordinate-defined apo pocket"
+    if ligand is not None:
+        ligand_resnames = sorted(set(ligand.residues.resnames))
+        label = ligand_selection or f"auto: resname {' '.join(ligand_resnames)}"
     if reference_universe is not None:
         label = f"{label} in {config.reference_structure}"
         if config.reference_coordinates is not None:
@@ -197,10 +239,14 @@ def describe_system(
         water_model=water_topology.model,
         water_resname=" ".join(sorted(set(water.residues.resnames))),
         ligand_label=label,
-        n_ligand_atoms=ligand.n_atoms,
-        n_ligand_heavy_atoms=_n_heavy(ligand),
+        n_ligand_atoms=ligand.n_atoms if ligand is not None else 0,
+        n_ligand_heavy_atoms=_n_heavy(ligand) if ligand is not None else 0,
         ligand_is_reference=reference_universe is not None,
         warnings=messages,
+        pocket_center=config.pocket_center,
+        pocket_radius=config.water_cutoff if config.pocket_center is not None else None,
+        pocket_reference_frame=frames.start if config.pocket_center is not None else None,
+        pocket_fit_atoms=fit_atoms,
     )
     return report, water_topology
 

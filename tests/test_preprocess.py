@@ -69,6 +69,70 @@ def test_apo_preprocessing_records_external_reference(
     assert observations.metadata["ligand_selection"] is None
 
 
+def test_coordinate_pocket_tracks_rigid_motion_and_pbc(apo_pocket_system, tmp_path):
+    universe = apo_pocket_system
+    coords = universe.trajectory.coordinate_array
+    base = coords[0].copy()
+    base[5:10, 1] += 1.0  # non-collinear backbone fit
+    # Connect the synthetic residues so they can be made whole across boundaries.
+    universe.add_bonds([(2, 5), (7, 10), (12, 15)])
+    center = base[20].copy()
+    shift = np.array([8, -2, 1])
+    coords[0] = base
+    coords[1] = base + shift
+    rotation = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    coords[2] = (base @ rotation.T + [75, 1, 0]) % 50
+    coords[3] = (base @ rotation.T + [76, 2, 1]) % 50
+    config = PreprocessConfig(
+        topology=tmp_path / "apo.psf",
+        pocket_center=tuple(center + shift),
+        start=1,
+        water_cutoff=1.0,
+        pocket_cutoff=10.0,
+    )
+    observations = run_preprocess(universe, config, collect_qc=True)
+    assert list(observations.frames) == [1, 2, 3]
+    assert observations.n_observations == 3
+    assert len(np.unique(observations.water_id)) == 1
+    assert observations.ligand_reference.shape == (1, 3)
+    assert np.allclose(observations.oxygen, observations.ligand_reference, atol=1e-4)
+    assert np.allclose(observations.fit_rmsd, 0, atol=1e-4)
+    assert observations.metadata["pocket_center"] == list(config.pocket_center)
+    assert observations.metadata["reference_frame"] == 1
+    assert max(observations.metadata["qc_longest_bond"]) < 3.0
+    loaded = WaterObservations.load(observations.save(tmp_path / "coord.npz"))
+    assert loaded.metadata["pocket_center"] == list(config.pocket_center)
+    assert np.allclose(loaded.ligand_reference, observations.ligand_reference)
+
+
+def test_coordinate_pocket_rejects_empty_fit(apo_pocket_system, tmp_path):
+    config = PreprocessConfig(topology=tmp_path / "apo.psf", pocket_center=(0, 0, 0))
+    with pytest.raises(HydraRankError, match="pocket_center"):
+        prepare_system(apo_pocket_system, config)
+
+
+def test_coordinate_pocket_point_mapped_from_wrapped_reference(apo_pocket_system, tmp_path):
+    universe = apo_pocket_system
+    coords = universe.trajectory.coordinate_array
+    base = coords[0].copy()
+    base[5:10, 1] += 1.0
+    universe.add_bonds([(2, 5), (7, 10), (12, 15)])
+    # Place the protein across the x boundary and give the point in its wrapped image.
+    wrapped = (base + [26, 0, 0]) % 50
+    coords[:] = wrapped
+    config = PreprocessConfig(
+        topology=tmp_path / "apo.psf",
+        pocket_center=tuple(wrapped[20]),
+        water_cutoff=1.0,
+        pocket_cutoff=10.0,
+    )
+    system = prepare_system(universe, config)
+    assert system.ligand is None and system.ligand_heavy is None
+    assert set(system.polar.heavy.resnames) == {"ALA"}
+    assert system.fit_group.n_atoms == 4
+    assert np.allclose(system.ligand_reference[0], system.oxygens.positions[0], atol=1e-4)
+
+
 def test_observations_have_one_row_per_water_and_frame(pocket_system, config):
     observations = run_preprocess(pocket_system, config)
 

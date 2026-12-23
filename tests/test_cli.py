@@ -165,6 +165,42 @@ def test_apo_reference_options_are_loaded_from_command_line():
     assert config.ligand_selection is None
 
 
+def test_coordinate_pocket_options_are_loaded_from_command_line():
+    for command in ("info", "check", "preprocess", "sites", "rank", "analyse"):
+        args = cli.build_parser().parse_args(
+            [
+                command,
+                "-s",
+                "apo.tpr",
+                "--pocket-center",
+                "-1",
+                "2.5",
+                "3",
+                "--water-cutoff",
+                "4",
+                "--pocket-cutoff",
+                "9",
+            ]
+        )
+        config = cli._config_from_args(args)
+        assert config.pocket_center == (-1.0, 2.5, 3.0)
+        assert config.water_cutoff == 4
+        assert config.pocket_cutoff == 9
+
+
+def test_coordinate_pocket_rejects_mismatched_manual_cache(tmp_path, capsys):
+    observations = _observations()
+    observations.metadata.update(
+        pocket_center=[1.0, 2.0, 3.0], reference_frame=0, water_cutoff=5.0, pocket_cutoff=8.0
+    )
+    cache = observations.save(tmp_path / "observations.npz")
+    shared = ["sites", "-s", "apo.tpr", "--observations", str(cache), "--density-factor", "0.1"]
+    assert cli.main([*shared, "--pocket-center", "1", "2", "3"]) == 0
+    capsys.readouterr()
+    assert cli.main([*shared, "--pocket-center", "1", "2", "4"]) != 0
+    assert "does not match the coordinate-defined pocket" in capsys.readouterr().err
+
+
 def test_top_must_be_positive():
     parser = cli.build_parser()
     try:

@@ -228,6 +228,8 @@ def _cache_key(config: PreprocessConfig) -> str:
         "enclosure_radius",
     )
     payload = {name: getattr(config, name) for name in preprocessing_parameters}
+    if config.pocket_center is not None:
+        payload["pocket_center"] = config.pocket_center
     inputs = [config.topology, *config.trajectory]
     if config.reference_structure is not None:
         payload["reference_structure"] = config.reference_structure

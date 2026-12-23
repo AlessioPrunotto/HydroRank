@@ -134,6 +134,16 @@ def test_force_rebuilds_compatible_cache(monkeypatch, tmp_path):
     assert rebuilt.cache_reused is False
 
 
+def test_coordinate_pocket_invalidates_observation_cache(tmp_path):
+    from dataclasses import replace
+
+    config = PreprocessConfig(topology=tmp_path / "apo.psf", pocket_center=(1, 2, 3))
+    assert workflow._cache_key(config) != workflow._cache_key(
+        replace(config, pocket_center=(1, 2, 4))
+    )
+    assert workflow._cache_key(config) != workflow._cache_key(replace(config, pocket_center=None))
+
+
 def test_energy_bundle_and_blocked_ranking_preserve_raw_report(monkeypatch, tmp_path):
     from dataclasses import replace
 

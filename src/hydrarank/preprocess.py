@@ -1,8 +1,8 @@
-"""Turn a raw trajectory into aligned water observations around the ligand.
+"""Turn a raw trajectory into aligned water observations around a binding pocket.
 
-The shell is defined against the *reference* ligand pose in the aligned frame, not
-against the moving ligand: a region that follows the ligand's wobble would make site
-occupancies depend on ligand motion rather than on water behaviour.
+The shell is defined against the *reference* ligand pose or a fixed apo pocket center
+in the aligned frame, not against the moving ligand: a region that follows the ligand's
+wobble would make site occupancies depend on ligand motion rather than on water behaviour.
 """
 
 from __future__ import annotations
@@ -12,16 +12,18 @@ from dataclasses import dataclass
 
 import numpy as np
 from MDAnalysis import AtomGroup, Universe
-from MDAnalysis.lib.distances import capped_distance
+from MDAnalysis.lib.distances import capped_distance, minimize_vectors
 
 from hydrarank.alignment import (
     SiteAligner,
     build_reference,
     map_reference_group,
     select_alignment_group,
+    select_coordinate_pocket,
 )
 from hydrarank.config import PreprocessConfig
 from hydrarank.data import WaterObservations
+from hydrarank.exceptions import HydraRankError
 from hydrarank.hbonds import (
     PolarGroups,
     count_hbonds,
@@ -83,7 +85,35 @@ def prepare_system(universe: Universe, config: PreprocessConfig) -> PreparedSyst
     reference_frame = frames.start
 
     reference_universe = load_reference_universe(config)
-    if reference_universe is None:
+    if config.pocket_center is not None:
+        universe.trajectory[reference_frame]
+        validate_cutoff(universe, config.pocket_cutoff, name="pocket_cutoff")
+        solute, fit_group = select_coordinate_pocket(
+            universe, config.pocket_center, config.pocket_cutoff
+        )
+        # Express the input point as a minimum-image displacement from a nearby
+        # real fitting atom so it survives protein unwrapping and box centering.
+        offsets = minimize_vectors(
+            np.asarray(config.pocket_center) - fit_group.positions, universe.dimensions
+        )
+        anchor = int(np.argmin(np.linalg.norm(offsets, axis=1)))
+        groups = build_pbc_groups(universe, fit_group)
+        apply_pbc_transformations(universe, groups)
+        universe.trajectory[reference_frame]
+        reference = build_reference(fit_group, frame=reference_frame)
+        if np.linalg.matrix_rank(reference.positions, tol=1e-5) < 2:
+            raise HydraRankError("pocket_center requires at least three non-collinear fit atoms")
+        aligner = SiteAligner(reference)
+        ligand_reference = (fit_group.positions[anchor] + offsets[anchor]).reshape(1, 3)
+        # The spherical region must fit inside the box centred on the fit atoms.
+        validate_cutoff(
+            universe,
+            config.water_cutoff + float(np.linalg.norm(ligand_reference[0] - reference.centroid)),
+            name="pocket sphere extent",
+        )
+        ligand = None
+        ligand_heavy = None
+    elif reference_universe is None:
         ligand = select_ligand(
             universe,
             config.ligand_selection,
@@ -237,6 +267,11 @@ def run_preprocess(
                 else None
             ),
             "reference_ligand_selection": config.reference_ligand_selection,
+            **(
+                {"pocket_center": list(config.pocket_center)}
+                if config.pocket_center is not None
+                else {}
+            ),
             "topology": str(config.topology),
             "trajectory": [str(p) for p in config.trajectory],
             **(

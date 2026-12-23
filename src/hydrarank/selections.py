@@ -143,7 +143,8 @@ def select_ligand(
     if not candidates:
         raise EmptySelectionError(
             "could not auto-detect a ligand: no non-protein residue with at least "
-            f"{min_heavy_atoms} heavy atoms. Set 'ligand_selection' explicitly."
+            f"{min_heavy_atoms} heavy atoms. Set 'ligand_selection' explicitly, or define "
+            "an apo pocket with 'pocket_center' or a bound reference."
         )
     if len(candidates) > 1:
         labels = [f"resname {r.resname} resid {r.resid}" for r in candidates]

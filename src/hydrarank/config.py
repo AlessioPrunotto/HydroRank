@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass, field
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
@@ -98,10 +99,10 @@ class PreprocessConfig:
     step: int = 1
 
     water_cutoff: float = 5.0
-    """Max distance from any ligand heavy atom for a water oxygen to be retained."""
+    """Max distance from any reference heavy atom or the apo pocket center for a water."""
 
     pocket_cutoff: float = 8.0
-    """Max distance from the ligand for a protein residue to be considered pocket."""
+    """Max distance from the ligand or apo pocket center for a protein residue to be pocket."""
 
     min_ligand_heavy_atoms: int = 8
     """Auto-detection ignores non-protein residues smaller than this."""
@@ -140,7 +141,34 @@ class PreprocessConfig:
 
     output_dir: Path = Path("output")
 
+    pocket_center: tuple[float, float, float] | None = None
+    """Apo pocket center, in Å, in the unprocessed first selected trajectory frame."""
+
     def __post_init__(self) -> None:
+        if self.pocket_center is not None:
+            center = self.pocket_center
+            if (
+                not isinstance(center, (list, tuple))
+                or len(center) != 3
+                or any(isinstance(v, bool) or not isinstance(v, Real) for v in center)
+                or not all(math.isfinite(v) for v in center)
+            ):
+                raise HydraRankError(
+                    "pocket_center must contain exactly three finite coordinates in A"
+                )
+            if any(
+                value is not None
+                for value in (
+                    self.ligand_selection,
+                    self.reference_structure,
+                    self.reference_coordinates,
+                    self.reference_ligand_selection,
+                )
+            ):
+                raise HydraRankError(
+                    "pocket_center is mutually exclusive with ligand/reference options"
+                )
+            object.__setattr__(self, "pocket_center", tuple(float(v) for v in center))
         if not isinstance(self.energies, bool):
             raise HydraRankError("energies must be a boolean")
         if self.ranking_mode not in ("heuristic", "energy"):
@@ -276,6 +304,7 @@ class PreprocessConfig:
         out["output_dir"] = str(self.output_dir)
         out["water_resnames"] = list(self.water_resnames)
         out["ion_resnames"] = list(self.ion_resnames)
+        out["pocket_center"] = list(self.pocket_center) if self.pocket_center is not None else None
         return out
 
     def to_yaml(self, path: str | Path) -> None:

@@ -72,8 +72,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="apply the PBC and alignment stack and report the preprocessing diagnostics",
     )
     _add_system_arguments(check)
-    check.add_argument("--water-cutoff", type=float, default=None)
-    check.add_argument("--pocket-cutoff", type=float, default=None)
     check.set_defaults(func=_cmd_check)
 
     preprocess = subparsers.add_parser(
@@ -81,8 +79,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="extract the aligned first-shell waters and write them to disk",
     )
     _add_system_arguments(preprocess)
-    preprocess.add_argument("--water-cutoff", type=float, default=None)
-    preprocess.add_argument("--pocket-cutoff", type=float, default=None)
     preprocess.add_argument("-o", "--output", type=Path, default=None, help="destination .npz file")
     preprocess.set_defaults(func=_cmd_preprocess)
 
@@ -125,8 +121,6 @@ def _add_site_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_analysis_parameters(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--water-cutoff", type=float, default=None)
-    parser.add_argument("--pocket-cutoff", type=float, default=None)
     parser.add_argument("--site-radius", type=float, default=None)
     parser.add_argument("--density-factor", type=float, default=None)
     parser.add_argument("--temperature", type=float, default=None)
@@ -177,6 +171,16 @@ def _add_system_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("-f", "--trajectory", type=Path, nargs="*", default=None)
     parser.add_argument("-l", "--ligand-selection", default=None)
     parser.add_argument(
+        "--pocket-center",
+        type=float,
+        nargs=3,
+        metavar=("X", "Y", "Z"),
+        default=None,
+        help="apo pocket center in angstrom in the raw first selected trajectory frame",
+    )
+    parser.add_argument("--water-cutoff", type=float, default=None)
+    parser.add_argument("--pocket-cutoff", type=float, default=None)
+    parser.add_argument(
         "--reference-structure",
         type=Path,
         default=None,
@@ -215,6 +219,7 @@ def _config_from_args(args: argparse.Namespace) -> PreprocessConfig:
         "reference_structure",
         "reference_coordinates",
         "reference_ligand_selection",
+        "pocket_center",
         "start",
         "stop",
         "step",
@@ -302,6 +307,18 @@ def _cmd_sites(args: argparse.Namespace) -> int:
 def _analysis_from_args(args: argparse.Namespace, config: PreprocessConfig):
     if args.observations is not None:
         observations = WaterObservations.load(args.observations)
+        if config.pocket_center is not None:
+            expected = {
+                "pocket_center": list(config.pocket_center),
+                "reference_frame": config.start,
+                "water_cutoff": config.water_cutoff,
+                "pocket_cutoff": config.pocket_cutoff,
+            }
+            if any(observations.metadata.get(key) != value for key, value in expected.items()):
+                raise HydraRankError(
+                    "observations cache does not match the coordinate-defined pocket; "
+                    "regenerate it with hydrarank preprocess"
+                )
     else:
         observations = run_preprocess(
             load_universe(config), config, progress=_progress_reporter(args.no_progress)

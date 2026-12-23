@@ -70,6 +70,37 @@ def test_apo_reference_configuration_must_be_complete_and_exclusive(tmp_path, kw
         PreprocessConfig(topology=tmp_path / "apo.tpr", **kwargs)
 
 
+def test_coordinate_pocket_yaml_roundtrip(tmp_path):
+    config = PreprocessConfig(
+        topology=tmp_path / "apo.tpr", pocket_center=[1, 2.5, -3], output_dir=tmp_path / "out"
+    )
+    assert config.pocket_center == (1.0, 2.5, -3.0)
+    path = tmp_path / "pocket.yaml"
+    config.to_yaml(path)
+    assert PreprocessConfig.from_yaml(path) == config
+
+
+@pytest.mark.parametrize(
+    "center", [(1, 2), (1, 2, 3, 4), (1, 2, float("nan")), "123", (True, 2, 3)]
+)
+def test_invalid_coordinate_pocket_rejected(tmp_path, center):
+    with pytest.raises(HydraRankError, match="pocket_center"):
+        PreprocessConfig(topology=tmp_path / "apo.tpr", pocket_center=center)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"ligand_selection": "resname LIG"},
+        {"reference_structure": "bound.pdb", "reference_ligand_selection": "resname LIG"},
+        {"reference_coordinates": "bound.xtc"},
+    ],
+)
+def test_coordinate_pocket_is_exclusive(tmp_path, options):
+    with pytest.raises(HydraRankError, match="mutually exclusive"):
+        PreprocessConfig(topology=tmp_path / "apo.tpr", pocket_center=(1, 2, 3), **options)
+
+
 def test_unknown_key_rejected(tmp_path):
     with pytest.raises(HydraRankError, match="unknown configuration keys"):
         PreprocessConfig.from_dict({"topology": "a.psf", "typo": 1}, base_dir=tmp_path)

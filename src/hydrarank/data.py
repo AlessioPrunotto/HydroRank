@@ -21,7 +21,7 @@ _SUPPORTED_FORMAT_VERSIONS = (2, 3)
 
 @dataclass
 class WaterObservations:
-    """Water molecules seen near the ligand, superposed onto a common frame."""
+    """Water molecules seen in the binding region, superposed onto a common frame."""
 
     oxygen: np.ndarray  # (n_obs, 3)
     hydrogen: np.ndarray  # (n_obs, 2, 3)
@@ -30,7 +30,7 @@ class WaterObservations:
     frames: np.ndarray  # (n_frames,) source trajectory frame numbers
     times: np.ndarray  # (n_frames,) picoseconds
     fit_rmsd: np.ndarray  # (n_frames,)
-    ligand_reference: np.ndarray  # (n_ligand_heavy, 3)
+    ligand_reference: np.ndarray  # (n_reference_points, 3); one point for coordinate-defined apo
     metadata: dict[str, Any] = field(default_factory=dict)
     hb_solute: np.ndarray | None = None  # (n_obs,) hydrogen bonds to protein + ligand
     enclosure: np.ndarray | None = None  # (n_obs,) solute heavy atoms nearby

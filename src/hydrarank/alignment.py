@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 from MDAnalysis import AtomGroup, Universe
 from MDAnalysis.analysis.align import rotation_matrix
+from MDAnalysis.lib.distances import capped_distance
 
 from hydrarank.exceptions import EmptySelectionError, HydraRankError
 
@@ -56,6 +57,30 @@ def select_alignment_group(universe: Universe, ligand: AtomGroup, cutoff: float 
             "the ligand is not a periodic image away from the protein."
         )
     return group
+
+
+def select_coordinate_pocket(
+    universe: Universe, center: tuple[float, float, float], cutoff: float
+) -> tuple[AtomGroup, AtomGroup]:
+    """Select protein residues and fit atoms around a point in the current raw frame."""
+    protein = universe.select_atoms("protein")
+    pairs = capped_distance(
+        protein.positions,
+        np.asarray(center).reshape(1, 3),
+        max_cutoff=cutoff,
+        box=universe.dimensions,
+        return_distances=False,
+    )
+    pocket = protein[np.unique(pairs[:, 0])].residues.atoms & protein
+    group = pocket.select_atoms("name CA")
+    if group.n_atoms < 3:
+        group = pocket.select_atoms("backbone")
+    if group.n_atoms < 3:
+        raise EmptySelectionError(
+            f"only {group.n_atoms} backbone atoms found within {cutoff:g} A of pocket_center; "
+            "check the coordinates in the first selected frame or increase pocket_cutoff"
+        )
+    return pocket, group
 
 
 def map_reference_group(reference_group: AtomGroup, target: Universe) -> AtomGroup:
