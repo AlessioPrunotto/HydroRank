@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from hydrarank.analysis import analyse_sites
 from hydrarank.clustering import HydrationSites
@@ -69,3 +70,40 @@ def test_energy_ranking_plot_has_energy_label(tmp_path, monkeypatch):
     path = write_ranking_plot(rank_sites(analysis, mode="energy"), tmp_path)
     assert path.stat().st_size > 0
     assert labels == ["deltaE - TdeltaS (kcal/mol)"]
+
+
+@pytest.mark.parametrize(
+    "reference_valid, finite_entropy", [(True, True), (False, True), (True, False)]
+)
+def test_enthalpy_entropy_plot(tmp_path, monkeypatch, reference_valid, finite_entropy):
+    from matplotlib.axes import Axes
+
+    from hydrarank.energy import EnergyResult
+
+    analysis = _analysis()
+    analysis.energy = EnergyResult(
+        np.tile([-2.0, 0.0, -8.0, 0.0], (20, 1)),
+        {"valid": reference_valid, "mean": -5.0},
+        {},
+    )
+    analysis.s_trans[:] = -2.0 if finite_entropy else np.nan
+    analysis.s_orient[:] = -1.0
+    calls = []
+    original = Axes.scatter
+
+    def scatter(self, x, y, *args, **kwargs):
+        calls.append((x, y, kwargs["c"]))
+        return original(self, x, y, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "scatter", scatter)
+    paths = write_analysis_plots(analysis, tmp_path)
+    assert (tmp_path / "enthalpy_entropy.png") in paths
+    assert all(path.stat().st_size > 0 for path in paths)
+    if reference_valid and finite_entropy:
+        assert len(calls) == 1
+        x, y, occupancy = calls[0]
+        assert x == pytest.approx(analysis.minus_t_delta_s)
+        assert y == pytest.approx([-1.0])
+        assert occupancy == pytest.approx(analysis.occupancy)
+    else:
+        assert not calls

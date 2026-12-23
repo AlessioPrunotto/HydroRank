@@ -13,7 +13,7 @@ from hydrarank.ranking import SiteRanking
 
 
 def write_analysis_plots(analysis: SiteAnalysis, output_dir: str | Path) -> list[Path]:
-    """Write occupancy, residence-distribution, and entropy-convergence plots."""
+    """Write diagnostic plots, including an energy–entropy plot if energies were calculated."""
     plt = _pyplot()
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -22,7 +22,126 @@ def write_analysis_plots(analysis: SiteAnalysis, output_dir: str | Path) -> list
         _plot_residence_distributions(analysis, output_dir / "residence_distributions.png", plt),
         _plot_convergence(analysis, output_dir / "entropy_convergence.png", plt),
     ]
+    if analysis.energy is not None:
+        paths.append(
+            _plot_enthalpy_entropy(
+                analysis.rows(),
+                analysis.energy.bulk["valid"],
+                output_dir / "enthalpy_entropy.png",
+                plt,
+            )
+        )
     return paths
+
+
+def _plot_enthalpy_entropy(rows, reference_valid, path, plt):
+    """Plot the excess pair-energy proxy against the entropy cost for each site."""
+    figure, axis = plt.subplots(figsize=(8, 6), dpi=180, layout="constrained")
+    axis.set(
+        xlabel="Entropy cost, −TΔS (kcal/mol)",
+        ylabel="Excess interaction energy, ΔE (kcal/mol)",
+        title="Hydration-site enthalpy–entropy balance",
+    )
+    finite = []
+    if reference_valid:
+        finite = [
+            row
+            for row in rows
+            if row["delta_e"] is not None
+            and row["minus_t_delta_s"] is not None
+            and np.isfinite([row["delta_e"], row["minus_t_delta_s"]]).all()
+        ]
+        if finite:
+            x = [row["minus_t_delta_s"] for row in finite]
+            y = [row["delta_e"] for row in finite]
+            points = axis.scatter(
+                x,
+                y,
+                c=[row["occupancy"] for row in finite],
+                cmap="viridis",
+                vmin=0,
+                vmax=1,
+                s=48,
+                edgecolors="0.25",
+                linewidths=0.5,
+                zorder=3,
+            )
+            figure.colorbar(points, ax=axis, label="Occupancy (fraction of frames)")
+            axis.axhline(0, color="0.65", linewidth=0.8)
+            axis.axvline(0, color="0.65", linewidth=0.8)
+            axis.axline(
+                (0, 0), slope=-1, color="0.35", linestyle="--", linewidth=1, label="ΔE − TΔS = 0"
+            )
+            axis.margins(0.12)
+            axis.legend(loc="upper right", fontsize=9)
+        else:
+            axis.text(
+                0.5,
+                0.5,
+                "No sites with finite energy and entropy estimates",
+                transform=axis.transAxes,
+                ha="center",
+            )
+        if len(finite) != len(rows):
+            axis.set_title(f"{axis.get_title()}\n{len(rows) - len(finite)} site(s) omitted")
+    else:
+        axis.text(
+            0.5,
+            0.5,
+            "Bulk reference failed screening; ΔE is undefined",
+            transform=axis.transAxes,
+            ha="center",
+        )
+    figure.supxlabel("ΔE is an enthalpy proxy, not a displacement free energy.", fontsize=9)
+    if finite:
+        _label_energy_sites(axis, finite)
+    figure.savefig(path, dpi=180)
+    plt.close(figure)
+    return path
+
+
+def _label_energy_sites(axis, rows):
+    """Place site IDs near their markers while avoiding nearby markers and labels."""
+    from matplotlib.text import Text
+    from matplotlib.transforms import Bbox
+
+    figure = axis.figure
+    figure.canvas.draw()
+    figure.set_layout_engine("none")
+    renderer = figure.canvas.get_renderer()
+    coordinates = [(row["minus_t_delta_s"], row["delta_e"]) for row in rows]
+    padding = renderer.points_to_pixels(5)
+    occupied = [
+        Bbox.from_extents(x - padding, y - padding, x + padding, y + padding)
+        for x, y in axis.transData.transform(coordinates)
+    ]
+    occupied.append(axis.get_legend().get_window_extent(renderer))
+    bounds = axis.get_window_extent(renderer)
+    directions = [(1, 1), (-1, 1), (1, -1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)]
+    for row, point in zip(rows, coordinates, strict=True):
+        annotation = axis.annotate(
+            str(row["site"]),
+            point,
+            xytext=(9, 9),
+            textcoords="offset points",
+            ha="center",
+            va="center",
+            fontsize=8,
+            bbox={"facecolor": "white", "edgecolor": "none", "pad": 0.3},
+            arrowprops={"arrowstyle": "-", "color": "0.5", "lw": 0.6, "shrinkB": 4},
+            zorder=4,
+        )
+        for offset in ((d * dx, d * dy) for d in (9, 15, 23, 33, 45) for dx, dy in directions):
+            annotation.set_position(offset)
+            annotation.update_positions(renderer)
+            box = Text.get_window_extent(annotation, renderer).expanded(1.15, 1.2)
+            if (
+                bounds.contains(*box.p0)
+                and bounds.contains(*box.p1)
+                and not any(box.overlaps(other) for other in occupied)
+            ):
+                break
+        occupied.append(box)
 
 
 def write_ranking_plot(ranking: SiteRanking, output_dir: str | Path) -> Path:

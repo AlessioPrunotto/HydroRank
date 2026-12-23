@@ -120,7 +120,7 @@ def _add_site_arguments(parser: argparse.ArgumentParser) -> None:
         "--plot-dir",
         type=Path,
         default=None,
-        help="write occupancy, residence and convergence plots to this directory",
+        help="write diagnostic plots (including enthalpy–entropy when energies are calculated)",
     )
 
 

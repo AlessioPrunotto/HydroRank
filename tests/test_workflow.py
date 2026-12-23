@@ -158,12 +158,15 @@ def test_energy_bundle_and_blocked_ranking_preserve_raw_report(monkeypatch, tmp_
         "calculate_energies",
         lambda *a, **kw: energy.EnergyResult(np.tile([-2.0, -1.0, -8.0, 0.0], (20, 1)), bulk, {}),
     )
-    result = workflow.run_analysis(replace(cfg, ranking_mode="energy"))
+    result = workflow.run_analysis(replace(cfg, ranking_mode="energy"), plots=True)
     assert result.ranking.mode == "energy"
     payload = json.loads((cfg.output_dir / "results.json").read_text())
     assert "delta_e" in payload["ranking"]["sites"][0]
     assert "energy" in payload["ranking"]
     assert "e_allocated" in (cfg.output_dir / "ranking.csv").read_text()
+    plot = cfg.output_dir / "plots" / "enthalpy_entropy.png"
+    assert plot.is_file()
+    assert payload["artifacts"]["plot_enthalpy_entropy"] == str(plot)
     bulk.update(valid=False, warnings=["reference failed"])
     with pytest.raises(HydraRankError, match="valid bulk"):
         workflow.run_analysis(replace(cfg, ranking_mode="energy"))
